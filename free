@@ -1367,7 +1367,39 @@ function Runtime:Tick(force)
         self.cachedTarget = nil
         self:_lobby(now, world, leader)
     elseif world.phase == "dungeon" then self:_dungeon(now, world, candidates)
-    else self.status, self.cachedTarget = "Enter the dungeon lobby using the game's Server Browser > Dungeon tab.", nil end
+    else
+        self.cachedTarget = nil
+        self:_enterHub(now, world)
+    end
+end
+
+-- Leader / solo in a Sea: same Server Browser Dungeon -> Confirm? route the members use.
+function Runtime:_enterHub(now, world)
+    self.stage = "dungeon-entry"
+    if not world.mainGame or not self.deps.enterHub then
+        self.status = "Enter the dungeon lobby using the game's Server Browser > Dungeon tab."
+        return
+    end
+    if now - (self.hubSentAt or -math.huge) < 20 then
+        self.status = "Confirmed the Server Browser's Dungeon teleport; travelling to the dungeon hub."
+        return
+    end
+    if not self.deps.ensureContinuation() then
+        self.stage, self.status = "continuation-wait", "Automatic re-execution API is unavailable; dungeon entry is waiting."
+        return
+    end
+    local ok, result = pcall(self.deps.enterHub, world)
+    if not ok then
+        self.status = "Dungeon entry failed: " .. tostring(result)
+        return
+    end
+    if result and result.sent then
+        self.hubSentAt = now
+        self.status = "Confirmed the Server Browser's Dungeon teleport; travelling to the dungeon hub."
+    else
+        self.stage = result and result.stage or "dungeon-entry"
+        self.status = result and result.message or "Waiting for the Server Browser's Dungeon entry."
+    end
 end
 
 function Runtime:GetTarget()
@@ -1415,13 +1447,13 @@ end)()
 local PartyForm = (function()
 -- Selections use discovered user IDs. A member follows its leader's complete team draft.
 local PartyForm = {}
-local BASE_HEIGHT = 580 -- 476 party layout + 52 Boss Void row + 52 Attack Method row
+local BASE_HEIGHT = 546 -- 442 party layout + 52 Boss Void row + 52 Attack Method row
 function PartyForm.Create(ui, rules, callbacks)
     local make, label, button, rounded, connect = ui.make, ui.label, ui.button, ui.rounded, ui.connect
     local colors, clock = ui.colors, ui.clock or os.clock
     local palette = {
         hover = Color3.fromRGB(33, 41, 54), raised = Color3.fromRGB(28, 35, 46),
-        inset = Color3.fromRGB(20, 26, 35), selected = Color3.fromRGB(58, 42, 31),
+        inset = Color3.fromRGB(20, 26, 35), selected = Color3.fromRGB(40, 49, 63),
         green = colors.green or Color3.fromRGB(94, 220, 165),
         red = Color3.fromRGB(244, 118, 120), line = colors.border or Color3.fromRGB(44, 54, 68),
     }
@@ -1491,39 +1523,39 @@ function PartyForm.Create(ui, rules, callbacks)
     form.host = rounded(make("Frame", { Name = "PartyLobby", AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(420, BASE_HEIGHT),
         BackgroundTransparency = 1, BorderSizePixel = 0, Active = true }, ui.parent), 16)
-    label(form.host, "Party accounts", UDim2.fromOffset(20, 13), UDim2.fromOffset(250, 26), 19).Font = Enum.Font.GothamBold
-    form.subtitle = label(form.host, "Leader setup — members sync & start automatically.", UDim2.fromOffset(20, 42), UDim2.fromOffset(310, 16), 11, colors.muted)
+    label(form.host, "Party accounts", UDim2.fromOffset(20, 13), UDim2.fromOffset(250, 26), 19).Font = Enum.Font.GothamMedium
+    form.subtitle = label(form.host, "Leader setup — members sync and start automatically", UDim2.fromOffset(20, 42), UDim2.fromOffset(310, 16), 11, colors.muted)
     local onlineBadge = rounded(make("Frame", { Name = "OnlineAccounts", BackgroundColor3 = palette.inset,
         Position = UDim2.fromOffset(292, 17), Size = UDim2.fromOffset(106, 24), BorderSizePixel = 0 }, form.host), 12)
     form.onlineDot = rounded(make("Frame", { Position = UDim2.fromOffset(10, 9), Size = UDim2.fromOffset(6, 6),
         BackgroundColor3 = palette.green, BorderSizePixel = 0 }, onlineBadge), 4)
-    form.discovery = label(onlineBadge, "Finding...", UDim2.fromOffset(23, 3), UDim2.fromOffset(79, 18), 11, palette.green)
+    form.discovery = label(onlineBadge, "Finding...", UDim2.fromOffset(23, 3), UDim2.fromOffset(79, 18), 11, colors.muted)
     form.statusBox = rounded(make("Frame", { Name = "SetupMessage", BackgroundColor3 = palette.inset, BorderSizePixel = 0,
-        Position = UDim2.fromOffset(20, 436), Size = UDim2.fromOffset(378, 38) }, form.host), 9)
+        Position = UDim2.fromOffset(20, 402), Size = UDim2.fromOffset(378, 38) }, form.host), 9)
     form.statusStroke = stroke(form.statusBox, palette.line, 0.65)
-    form.statusDot = rounded(make("Frame", { Position = UDim2.fromOffset(12, 15), Size = UDim2.fromOffset(5, 5),
-        BackgroundColor3 = colors.accent, BorderSizePixel = 0 }, form.statusBox), 3)
-    form.status = label(form.statusBox, "1. Select accounts & mode  2. Create team  3. Start party.",
+    form.statusDot = rounded(make("Frame", { Position = UDim2.fromOffset(12, 16), Size = UDim2.fromOffset(5, 5),
+        BackgroundColor3 = colors.muted, BorderSizePixel = 0 }, form.statusBox), 3)
+    form.status = label(form.statusBox, "1. Select accounts and mode   2. Create team   3. Start party",
         UDim2.fromOffset(25, 5), UDim2.fromOffset(340, 28), 11, colors.muted)
-    form.status.TextWrapped, form.status.TextYAlignment = true, Enum.TextYAlignment.Top
+    form.status.TextWrapped, form.status.TextYAlignment = true, Enum.TextYAlignment.Center
     form.status.TextTruncate = Enum.TextTruncate.AtEnd
     -- Boss Void toggle (per account, saved across teleports by the app callbacks).
     form.voidRow = rounded(make("Frame", { Name = "BossVoid", BackgroundColor3 = palette.inset, BorderSizePixel = 0,
-        Position = UDim2.fromOffset(20, 482), Size = UDim2.fromOffset(378, 44) }, form.host), 9)
+        Position = UDim2.fromOffset(20, 448), Size = UDim2.fromOffset(378, 44) }, form.host), 9)
     stroke(form.voidRow, palette.line, 0.65)
-    local voidTitle = label(form.voidRow, "BOSS VOID  (rooms 5 / 10 / 15 / 20)", UDim2.fromOffset(12, 5), UDim2.fromOffset(260, 16), 11, colors.text)
-    voidTitle.Font = Enum.Font.GothamBold
+    local voidTitle = label(form.voidRow, "Boss void  (rooms 5 / 10 / 15 / 20)", UDim2.fromOffset(12, 5), UDim2.fromOffset(260, 16), 11, colors.text)
+    voidTitle.Font = Enum.Font.GothamMedium
     form.voidHint = label(form.voidRow, "Only works with Kitsune, Control or Pain", UDim2.fromOffset(12, 23),
         UDim2.fromOffset(262, 15), 10, colors.muted)
     form.voidHint.TextTruncate = Enum.TextTruncate.AtEnd
     local setVoidSwitch
     if ui.switch then
         -- Switch + state word; the switch track is the clickable BossVoidToggle.
-        form.voidState = label(form.voidRow, "OFF", UDim2.fromOffset(282, 14), UDim2.fromOffset(30, 16), 11, colors.muted)
-        form.voidState.Font, form.voidState.TextXAlignment = Enum.Font.GothamBold, Enum.TextXAlignment.Right
+        form.voidState = label(form.voidRow, "Off", UDim2.fromOffset(282, 14), UDim2.fromOffset(30, 16), 11, colors.muted)
+        form.voidState.Font, form.voidState.TextXAlignment = Enum.Font.GothamMedium, Enum.TextXAlignment.Right
         form.voidToggle, setVoidSwitch = ui.switch(form.voidRow, UDim2.fromOffset(320, 10), "BossVoidToggle")
     else
-        form.voidToggle = button(form.voidRow, "OFF", UDim2.fromOffset(282, 8), UDim2.fromOffset(84, 28))
+        form.voidToggle = button(form.voidRow, "Off", UDim2.fromOffset(282, 8), UDim2.fromOffset(84, 28))
         form.voidToggle.Name = "BossVoidToggle"
     end
     local function refreshVoid()
@@ -1531,37 +1563,36 @@ function PartyForm.Create(ui, rules, callbacks)
         local enabled = callbacks.voidEnabled() == true
         if setVoidSwitch then
             setVoidSwitch(enabled, not shown())
-            form.voidState.Text = enabled and "ON" or "OFF"
-            form.voidState.TextColor3 = enabled and palette.green or colors.muted
+            form.voidState.Text = enabled and "On" or "Off"
+            form.voidState.TextColor3 = enabled and colors.text or colors.muted
         else
-            form.voidToggle.Text = enabled and "ON" or "OFF"
+            form.voidToggle.Text = enabled and "On" or "Off"
             form.voidToggle.BackgroundColor3 = enabled and palette.green or colors.surface
             form.voidToggle.TextColor3 = enabled and colors.background or colors.text
         end
         local fruit = callbacks.voidFruit and callbacks.voidFruit() or nil
         form.voidHint.Text = "Only Kitsune, Control or Pain  •  "
             .. (fruit and ("this account: " .. fruit) or "this account: no eligible fruit")
-        form.voidHint.TextColor3 = fruit and palette.green or colors.muted
     end
     form.refreshVoid = refreshVoid
     connect(form.voidToggle.Activated, function()
         if not callbacks.onVoidToggle then return end
         callbacks.onVoidToggle(not callbacks.voidEnabled())
         refreshVoid()
-        form:SetStatus(callbacks.voidEnabled() and "Boss Void ON: Kitsune / Control / Pain accounts void bosses in rooms 5, 10, 15, 20."
-            or "Boss Void OFF: bosses use Dragonstorm like every other room.", callbacks.voidEnabled() and "success" or nil)
+        form:SetStatus(callbacks.voidEnabled() and "Boss void on: Kitsune / Control / Pain accounts void bosses in rooms 5, 10, 15, 20."
+            or "Boss void off: bosses use Dragonstorm like every other room.", callbacks.voidEnabled() and "success" or nil)
     end)
     -- Attack method selector (per account, saved across teleports by the app callbacks).
     form.methodRow = rounded(make("Frame", { Name = "AttackMethod", BackgroundColor3 = palette.inset, BorderSizePixel = 0,
-        Position = UDim2.fromOffset(20, 534), Size = UDim2.fromOffset(378, 44) }, form.host), 9)
+        Position = UDim2.fromOffset(20, 500), Size = UDim2.fromOffset(378, 44) }, form.host), 9)
     stroke(form.methodRow, palette.line, 0.65)
-    label(form.methodRow, "ATTACK", UDim2.fromOffset(12, 0), UDim2.fromOffset(56, 44), 11, colors.text).Font = Enum.Font.GothamBold
+    label(form.methodRow, "Attack", UDim2.fromOffset(12, 0), UDim2.fromOffset(56, 44), 11, colors.text).Font = Enum.Font.GothamMedium
     -- Sliding selection pill behind the four transparent method buttons (same look as DIFFICULTY).
     form.methodTrack = rounded(make("Frame", { Name = "MethodTrack", BackgroundColor3 = colors.surface, BorderSizePixel = 0,
         Position = UDim2.fromOffset(63, 6), Size = UDim2.fromOffset(309, 32) }, form.methodRow), 9)
     form.methodPill = rounded(make("Frame", { Name = "SelectedMethod", BackgroundColor3 = palette.selected, BorderSizePixel = 0,
         Position = UDim2.fromOffset(66, 8), Size = UDim2.fromOffset(72, 28), ZIndex = 2 }, form.methodRow), 7)
-    stroke(form.methodPill, colors.accent, 0.55)
+    stroke(form.methodPill, colors.text, 0.88)
     local METHOD_CHOICES = {
         { key = "Gun", text = "Gun", info = "Gun: Dragonstorm, hovering 180 studs above." },
         { key = "Melee", text = "Melee", info = "Melee: stands 20 studs above the enemy." },
@@ -1575,8 +1606,8 @@ function PartyForm.Create(ui, rules, callbacks)
         for index, choice in ipairs(METHOD_CHOICES) do
             local control = form.methodButtons[choice.key]
             local on = choice.key == selected
-            animate(control, { TextColor3 = on and colors.accent or colors.muted }, 0.16)
-            control.Font = on and Enum.Font.GothamBold or Enum.Font.GothamMedium
+            animate(control, { TextColor3 = on and colors.text or colors.muted }, 0.16)
+            control.Font = on and Enum.Font.GothamMedium or Enum.Font.Gotham
             if on then animate(form.methodPill, { Position = UDim2.fromOffset(66 + (index - 1) * 77, 8) }, 0.22, "geometry") end
         end
     end
@@ -1689,22 +1720,22 @@ function PartyForm.Create(ui, rules, callbacks)
         form.create.Visible = owner == true and not form.locked
         form.start.Visible = not form.locked or live
         local wide = not owner or form.locked == true
-        animate(form.create, { Position = UDim2.fromOffset(20, 384 + form.extraHeight) }, 0.22, "geometry")
-        animate(form.start, { Position = UDim2.fromOffset(wide and 20 or 210, 384 + form.extraHeight),
+        animate(form.create, { Position = UDim2.fromOffset(20, 350 + form.extraHeight) }, 0.22, "geometry")
+        animate(form.start, { Position = UDim2.fromOffset(wide and 20 or 210, 350 + form.extraHeight),
             Size = UDim2.fromOffset(wide and 378 or 188, 40) }, 0.22, "geometry")
-        animate(form.statusBox, { Position = UDim2.fromOffset(20, 436 + form.extraHeight) }, 0.22, "geometry")
+        animate(form.statusBox, { Position = UDim2.fromOffset(20, 402 + form.extraHeight) }, 0.22, "geometry")
         if form.voidRow then
-            animate(form.voidRow, { Position = UDim2.fromOffset(20, 482 + form.extraHeight) }, 0.22, "geometry")
+            animate(form.voidRow, { Position = UDim2.fromOffset(20, 448 + form.extraHeight) }, 0.22, "geometry")
         end
         if form.methodRow then
-            animate(form.methodRow, { Position = UDim2.fromOffset(20, 534 + form.extraHeight) }, 0.22, "geometry")
+            animate(form.methodRow, { Position = UDim2.fromOffset(20, 500 + form.extraHeight) }, 0.22, "geometry")
         end
     end
     local function refreshRows()
         local owner = leader()
         for index, row in ipairs(form.rows) do
             local field, member = form.fields[index], row.member
-            local name = member and member.name or "Select an account"
+            local name = member and member.name or (index == 1 and "Select an account" or "Add member " .. (index - 1))
             if field.Text ~= name then
                 field.Text = name
                 if shown() then field.TextTransparency = 0.45 end
@@ -1714,9 +1745,9 @@ function PartyForm.Create(ui, rules, callbacks)
             row.avatar.Text = member and member.name:sub(1, 1):upper() or "+"
             row.online.Visible = member ~= nil and form.present[member.userId] == true
             row.chevron.Visible, row.synced.Visible = field.Active, not field.Active
-            row.caption.Text = index == 1 and "PARTY LEADER" or "MEMBER " .. (index - 1) .. "  /  OPTIONAL"
+            row.caption.Text = index == 1 and "Party leader" or ""
             animate(field, { TextColor3 = member and colors.text or colors.muted }, 0.16, "textColor")
-            animate(row.avatar, { TextColor3 = index == 1 and colors.accent or colors.muted,
+            animate(row.avatar, { TextColor3 = index == 1 and colors.text or colors.muted,
                 BackgroundColor3 = index == 1 and palette.selected or palette.raised }, 0.16)
         end
     end
@@ -1729,11 +1760,11 @@ function PartyForm.Create(ui, rules, callbacks)
         -- unapplied = the form differs from what the running party uses (or holds an invalid stop room)
         form.pending = form.locked == true and (config == nil or form.published ~= fingerprint(config))
         if form.locked then
-            form.start.Text = live and (form.pending and "APPLY SETTINGS" or "NO CHANGES") or "LOCKED"
+            form.start.Text = live and (form.pending and "Apply settings" or "No changes") or "Locked"
         else
-            form.start.Text = form.running and "STOP PARTY" or (owner and "START PARTY" or "JOIN TEAM") .. (config and " (" .. config.count .. ")" or "")
+            form.start.Text = form.running and "Stop party" or (owner and "Start party" or "Join team") .. (config and " (" .. config.count .. ")" or "")
         end
-        form.create.Text = form.published and "UPDATE TEAM" or "CREATE TEAM"
+        form.create.Text = form.published and "Update team" or "Create team"
         if form.startIcon then
             local glyph
             if form.locked then
@@ -1744,15 +1775,15 @@ function PartyForm.Create(ui, rules, callbacks)
             form.startIcon(glyph)
         end
         form.subtitle.Text = form.locked and (live and "Dungeon settings — difficulty & stop room apply live." or "Settings are locked while the party is in the dungeon.")
-            or owner and "Leader setup — members sync & start automatically." or "Following leader — syncs & starts automatically."
-        form.teamBadge.Text = form.locked and (live and (form.pending and "UNAPPLIED" or "RUNNING") or form.running and "RUNNING" or "LOCKED")
-            or form.running and "RUNNING" or owner and (form.published and "READY" or "DRAFT") or form.teamReady and "SYNCED" or "WAITING"
+            or owner and "Leader setup — members sync and start automatically" or "Following leader — syncs & starts automatically."
+        form.teamBadge.Text = form.locked and (live and (form.pending and "Unapplied" or "Running") or form.running and "Running" or "Locked")
+            or form.running and "Running" or owner and (form.published and "Ready" or "Draft") or form.teamReady and "Synced" or "Waiting"
         animate(form.teamBadge, { TextColor3 = form.running and palette.green or colors.muted }, 0.16)
         local modeIndex = form.mode == "Normal" and 0 or form.mode == "Hard" and 1 or 2
-        animate(form.modePill, { Position = UDim2.fromOffset(23 + modeIndex * 124, 335) }, 0.2, "geometry")
+        animate(form.modePill, { Position = UDim2.fromOffset(23 + modeIndex * 124, 301) }, 0.2, "geometry")
         for name, control in pairs(modes) do
-            animate(control, { TextColor3 = name == form.mode and colors.accent or colors.muted }, 0.16)
-            control.Font = name == form.mode and Enum.Font.GothamBold or Enum.Font.GothamMedium
+            animate(control, { TextColor3 = name == form.mode and colors.text or colors.muted }, 0.16)
+            control.Font = name == form.mode and Enum.Font.GothamMedium or Enum.Font.Gotham
             control.Active = owner == true and (not form.locked or live)
         end
         if form.styleCreate then form.styleCreate() form.styleStart() end
@@ -1787,7 +1818,7 @@ function PartyForm.Create(ui, rules, callbacks)
             if callbacks.onLeaderSelected then callbacks.onLeaderSelected(member.userId) end
         end
         refresh()
-        self:SetStatus(leader() and "1. Select accounts & mode  2. Create team  3. Start party." or "Loading the selected leader's team...")
+        self:SetStatus(leader() and "1. Select accounts and mode   2. Create team   3. Start party" or "Loading the selected leader's team...")
         self:Sync(true)
         return true
     end
@@ -1808,9 +1839,10 @@ function PartyForm.Create(ui, rules, callbacks)
             if not used then table.insert(choices, account) end
         end
         local height = math.min(math.max(#choices, 1) * 38 + 36, 226)
-        local fieldY = 70 + (index - 1) * 58
-        local above = fieldY + 56 + height > form.height - 4
-        local y = above and fieldY - 6 or fieldY + 56
+        local fieldY = index == 1 and 70 or 126 + (index - 2) * 46
+        local fieldBottom = fieldY + (index == 1 and 56 or 46)
+        local above = fieldBottom + height > form.height - 4
+        local y = above and fieldY - 6 or fieldBottom
         form.dismiss = make("TextButton", { Name = "DismissChoices", Text = "", BackgroundTransparency = 1,
             Size = UDim2.fromOffset(420, form.height), ZIndex = 40, Active = true, AutoButtonColor = false }, form.host)
         pcall(function() form.dismiss.InputSink = Enum.InputSink.All end)
@@ -1823,8 +1855,8 @@ function PartyForm.Create(ui, rules, callbacks)
             CanvasSize = UDim2.fromOffset(0, #choices * 38 + 36), ClipsDescendants = true }, form.host), 10)
         stroke(popup, palette.line, 0.15)
         if ui.depth then ui.depth(popup, 0.85) end
-        local heading = label(popup, "ACTIVE ACCOUNTS", UDim2.fromOffset(13, 9), UDim2.fromOffset(340, 16), 10, colors.muted)
-        heading.Font = Enum.Font.GothamBold
+        local heading = label(popup, "Active accounts", UDim2.fromOffset(13, 9), UDim2.fromOffset(340, 16), 10, colors.muted)
+        heading.Font = Enum.Font.GothamMedium
         heading.ZIndex = 51
         pcall(function() popup.InputSink = Enum.InputSink.All end)
         form.dropdown, form.dropdownIndex = popup, index
@@ -1851,27 +1883,28 @@ function PartyForm.Create(ui, rules, callbacks)
         end
     end
     for index = 1, 4 do
-        local y = 70 + (index - 1) * 58
-        local field = button(form.host, "", UDim2.fromOffset(20, y), UDim2.fromOffset(378, 50))
+        local y = index == 1 and 70 or 126 + (index - 2) * 46
+        local h = index == 1 and 50 or 40 -- members are one line; the leader keeps its caption
+        local field = button(form.host, "", UDim2.fromOffset(20, y), UDim2.fromOffset(378, h))
         field.Name, field.TextXAlignment = "Account" .. index, Enum.TextXAlignment.Left
-        field.TextYAlignment, field.TextSize = Enum.TextYAlignment.Bottom, 13
-        make("UIPadding", { PaddingLeft = UDim.new(0, 54), PaddingRight = UDim.new(0, 78), PaddingBottom = UDim.new(0, 8) }, field)
+        field.TextYAlignment, field.TextSize = index == 1 and Enum.TextYAlignment.Bottom or Enum.TextYAlignment.Center, 13
+        make("UIPadding", { PaddingLeft = UDim.new(0, 54), PaddingRight = UDim.new(0, 78), PaddingBottom = UDim.new(0, index == 1 and 8 or 0) }, field)
         -- Put decoration beside the hit target, so Text padding never moves it.
         local decoration = make("Frame", { Name = "AccountDetails", BackgroundTransparency = 1,
-            Position = UDim2.fromOffset(20, y), Size = UDim2.fromOffset(378, 50), ZIndex = 3, Active = false }, form.host)
-        local avatar = rounded(label(decoration, "+", UDim2.fromOffset(10, 9), UDim2.fromOffset(32, 32), 15, colors.muted), 10)
+            Position = UDim2.fromOffset(20, y), Size = UDim2.fromOffset(378, h), ZIndex = 3, Active = false }, form.host)
+        local avatar = rounded(label(decoration, "+", UDim2.fromOffset(10, index == 1 and 9 or 6), UDim2.fromOffset(index == 1 and 32 or 28, index == 1 and 32 or 28), 15, colors.muted), 10)
         avatar.BackgroundTransparency, avatar.BackgroundColor3, avatar.TextXAlignment = 0, palette.raised, Enum.TextXAlignment.Center
         avatar.BorderSizePixel = 0
-        local online = rounded(make("Frame", { Name = "AccountOnline", Position = UDim2.fromOffset(36, 35), Size = UDim2.fromOffset(7, 7),
+        local online = rounded(make("Frame", { Name = "AccountOnline", Position = index == 1 and UDim2.fromOffset(36, 35) or UDim2.fromOffset(32, 28), Size = UDim2.fromOffset(7, 7),
             BackgroundColor3 = palette.green, BorderSizePixel = 0, Visible = false }, decoration), 4)
         local caption = label(decoration, "", UDim2.fromOffset(54, 7), UDim2.fromOffset(240, 13), 9, colors.muted)
-        local chevron = make("Frame", { Name = "DropdownArrow", Position = UDim2.fromOffset(349, 17),
+        local chevron = make("Frame", { Name = "DropdownArrow", Position = UDim2.fromOffset(349, index == 1 and 17 or 12),
             Size = UDim2.fromOffset(15, 15), BackgroundTransparency = 1 }, decoration)
         make("Frame", { Position = UDim2.fromOffset(3, 5), Size = UDim2.fromOffset(7, 2), Rotation = 45,
             BackgroundColor3 = colors.muted, BorderSizePixel = 0 }, chevron)
         make("Frame", { Position = UDim2.fromOffset(7, 5), Size = UDim2.fromOffset(7, 2), Rotation = -45,
             BackgroundColor3 = colors.muted, BorderSizePixel = 0 }, chevron)
-        local synced = label(decoration, "SYNCED", UDim2.fromOffset(307, 17), UDim2.fromOffset(60, 16), 9, colors.muted)
+        local synced = label(decoration, "Synced", UDim2.fromOffset(307, index == 1 and 17 or 12), UDim2.fromOffset(60, 16), 9, colors.muted)
         local _, outline = skin(field, "field")
         form.fields[index], form.rows[index] = field, { avatar = avatar, online = online, caption = caption,
             chevron = chevron, synced = synced, outline = outline, decoration = decoration }
@@ -1880,9 +1913,9 @@ function PartyForm.Create(ui, rules, callbacks)
     form.rows[1].member = { userId = ui.userId, name = ui.userName }
     form.challengeHost = rounded(make("Frame", { Name = "ChallengeOptions", BackgroundTransparency = 1,
         BackgroundColor3 = palette.inset, BorderSizePixel = 0, ClipsDescendants = true,
-        Position = UDim2.fromOffset(20, 384), Size = UDim2.fromOffset(378, 0), Visible = false }, form.host), 10)
+        Position = UDim2.fromOffset(20, 350), Size = UDim2.fromOffset(378, 0), Visible = false }, form.host), 10)
     stroke(form.challengeHost, palette.line, 0.5)
-    label(form.challengeHost, "STOP ON ENTERING ROOM", UDim2.fromOffset(13, 8), UDim2.fromOffset(350, 16), 10, colors.muted).Font = Enum.Font.GothamBold
+    label(form.challengeHost, "Stop on entering room", UDim2.fromOffset(13, 8), UDim2.fromOffset(350, 16), 10, colors.muted).Font = Enum.Font.GothamMedium
     form.challengeInput = rounded(make("TextBox", { Name = "StopRoom", Position = UDim2.fromOffset(13, 30), Size = UDim2.fromOffset(352, 30),
         BackgroundColor3 = colors.surface, BorderSizePixel = 0, ClearTextOnFocus = false,
         Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = colors.text, Text = "", TextXAlignment = Enum.TextXAlignment.Left, Active = true }, form.challengeHost), 7)
@@ -1913,16 +1946,16 @@ function PartyForm.Create(ui, rules, callbacks)
         form:SetStatus(err or limit and ("Stop on entering room " .. limit .. ". " .. follow)
             or "No stop room set. Challenge will clear normally.", err and "error" or nil)
     end)
-    label(form.host, "DIFFICULTY", UDim2.fromOffset(21, 308), UDim2.fromOffset(245, 16), 10, colors.muted).Font = Enum.Font.GothamBold
-    form.teamBadge = label(form.host, "DRAFT", UDim2.fromOffset(304, 308), UDim2.fromOffset(92, 16), 10, colors.muted)
-    form.teamBadge.TextXAlignment, form.teamBadge.Font = Enum.TextXAlignment.Right, Enum.Font.GothamBold
-    rounded(make("Frame", { Name = "DifficultyTrack", Position = UDim2.fromOffset(20, 332),
+    label(form.host, "Difficulty", UDim2.fromOffset(21, 274), UDim2.fromOffset(245, 16), 10, colors.muted).Font = Enum.Font.GothamMedium
+    form.teamBadge = label(form.host, "Draft", UDim2.fromOffset(304, 274), UDim2.fromOffset(92, 16), 10, colors.muted)
+    form.teamBadge.TextXAlignment, form.teamBadge.Font = Enum.TextXAlignment.Right, Enum.Font.GothamMedium
+    rounded(make("Frame", { Name = "DifficultyTrack", Position = UDim2.fromOffset(20, 298),
         Size = UDim2.fromOffset(378, 40), BackgroundColor3 = palette.inset, BorderSizePixel = 0 }, form.host), 11)
-    form.modePill = rounded(make("Frame", { Name = "SelectedDifficulty", Position = UDim2.fromOffset(23, 335),
+    form.modePill = rounded(make("Frame", { Name = "SelectedDifficulty", Position = UDim2.fromOffset(23, 301),
         Size = UDim2.fromOffset(122, 34), BackgroundColor3 = palette.selected, BorderSizePixel = 0 }, form.host), 9)
-    stroke(form.modePill, colors.accent, 0.7)
+    stroke(form.modePill, colors.text, 0.88)
     for index, mode in ipairs({ "Normal", "Hard", "Challenge" }) do
-        modes[mode] = button(form.host, mode, UDim2.fromOffset(23 + (index - 1) * 124, 335), UDim2.fromOffset(122, 34))
+        modes[mode] = button(form.host, mode, UDim2.fromOffset(23 + (index - 1) * 124, 301), UDim2.fromOffset(122, 34))
         modes[mode].Name = "Mode" .. mode
         modes[mode].BackgroundTransparency, modes[mode].AutoButtonColor, modes[mode].ZIndex = 1, false, 2
         local outline = modes[mode]:FindFirstChildOfClass("UIStroke")
@@ -1931,7 +1964,7 @@ function PartyForm.Create(ui, rules, callbacks)
             if leader() then animate(modes[mode], { TextColor3 = colors.text }, 0.12) end
         end) end
         if modes[mode].MouseLeave then connect(modes[mode].MouseLeave, function()
-            animate(modes[mode], { TextColor3 = mode == form.mode and colors.accent or colors.muted }, 0.12)
+            animate(modes[mode], { TextColor3 = mode == form.mode and colors.text or colors.muted }, 0.12)
         end) end
         connect(modes[mode].Activated, function()
             if form.locked and not liveEditable() then form:SetStatus(lockedNotice(), "info") return end
@@ -1964,9 +1997,9 @@ function PartyForm.Create(ui, rules, callbacks)
             if kind and glyphs[kind] then glyphs[kind].frame.Visible = true end
         end
     end
-    form.create = button(form.host, "CREATE TEAM", UDim2.fromOffset(20, 384), UDim2.fromOffset(182, 40))
+    form.create = button(form.host, "Create team", UDim2.fromOffset(20, 350), UDim2.fromOffset(182, 40))
     form.create.Name = "CreateTeam"
-    form.create.Font = Enum.Font.GothamBold
+    form.create.Font = Enum.Font.GothamMedium
     form.styleCreate = skin(form.create)
     form.createIcon = leadIcon(form.create, { "plus" }, colors.text)
     form.createIcon("plus")
@@ -1981,9 +2014,9 @@ function PartyForm.Create(ui, rules, callbacks)
         form:Load(config, false)
         form.published, form.teamReady = fingerprint(config), true
         refresh()
-        form:SetStatus("Team created! Click Start party — members join automatically.", "success")
+        form:SetStatus("Team created. Start party when ready, members join automatically", "success")
     end)
-    form.start = button(form.host, "START PARTY", UDim2.fromOffset(210, 384), UDim2.fromOffset(188, 40), true)
+    form.start = button(form.host, "Start party", UDim2.fromOffset(210, 350), UDim2.fromOffset(188, 40), true)
     form.start.Name = "StartParty"
     form.styleStart = skin(form.start, "primary")
     form.startIcon = leadIcon(form.start, { "play", "pause", "check" }, colors.background)
@@ -2035,7 +2068,7 @@ function PartyForm.Create(ui, rules, callbacks)
             if shown() then self.status.TextTransparency = 0.4 end
             animate(self.status, { TextTransparency = 0 }, 0.16, "text", true)
         end
-        local color = tone == "error" and palette.red or tone == "success" and palette.green or self.running and palette.green or colors.accent
+        local color = tone == "error" and palette.red or tone == "success" and palette.green or self.running and palette.green or colors.muted
         animate(self.statusDot, { BackgroundColor3 = color }, 0.16)
         animate(self.statusStroke, { Color = tone == "error" and palette.red or palette.line,
             Transparency = tone == "error" and 0.35 or 0.65 }, 0.16)
@@ -2469,7 +2502,7 @@ function Panel.Create(ui)
     local self = { shown = false, serial = 0 }
     -- The host is a transparent carrier that slides; shadow + card ride inside it.
     self.host = make("Frame", { Name = "ActionChecks", AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, 310, 0, 38), Size = UDim2.fromOffset(282, 116),
+        Position = UDim2.new(1, 310, 0, 76), Size = UDim2.fromOffset(282, 116),
         BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false }, ui.parent)
     local card = ui.rounded(make("TextButton", { Name = "Card", Text = "", AutoButtonColor = false,
         Size = UDim2.fromScale(1, 1), BackgroundColor3 = colors.background, BorderSizePixel = 0,
@@ -2494,7 +2527,7 @@ function Panel.Create(ui)
             AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(8, 8) }, self.badge), 4)
     end
     self.title = ui.label(card, "", UDim2.fromOffset(43, 10), UDim2.fromOffset(200, 22), 13)
-    self.title.Font = Enum.Font.GothamBold
+    self.title.Font = Enum.Font.GothamMedium
     self.title.TextTruncate = Enum.TextTruncate.AtEnd
     if ui.icon then
         ui.icon(card, "close", 10, colors.muted, UDim2.new(1, -20, 0, 21))
@@ -2523,7 +2556,7 @@ function Panel.Create(ui)
         if self.dot then self.dot.BackgroundColor3 = tone end
         if self.okIcon then self.okIcon.frame.Visible, self.warnIcon.frame.Visible = okay == true, okay ~= true end
         self.badgeScale.Scale = 0.6
-        ui.tween(self.badgeScale, { Scale = 1 }, 0.35, Enum.EasingStyle.Back)
+        ui.tween(self.badgeScale, { Scale = 1 }, 0.25, Enum.EasingStyle.Quint)
         self.stripe.BackgroundColor3, self.badge.BackgroundColor3 = tone, tone
         self.stroke.Color = okay and (colors.greenDeep or colors.border) or colors.border
         local animate = not self.shown
@@ -2534,8 +2567,8 @@ function Panel.Create(ui)
         self.progressTween = ui.tween(self.bar, { Size = UDim2.fromScale(0, 1) }, 6, Enum.EasingStyle.Linear)
         if animate then
             if self.tween then self.tween:Cancel() end
-            self.host.Position = UDim2.new(1, 310, 0, 38)
-            self.tween = ui.tween(self.host, { Position = UDim2.new(1, -16, 0, 38) }, 0.38, Enum.EasingStyle.Back)
+            self.host.Position = UDim2.new(1, 310, 0, 76)
+            self.tween = ui.tween(self.host, { Position = UDim2.new(1, -16, 0, 76) }, 0.32, Enum.EasingStyle.Quint)
         end
     end
     function self:Update()
@@ -2543,7 +2576,7 @@ function Panel.Create(ui)
         self.shown, self.serial = false, self.serial + 1
         local serial = self.serial
         if self.tween then self.tween:Cancel() end
-        self.tween = ui.tween(self.host, { Position = UDim2.new(1, 310, 0, 38) }, 0.25)
+        self.tween = ui.tween(self.host, { Position = UDim2.new(1, 310, 0, 76) }, 0.25)
         task.delay(0.26, function() if self.serial == serial then self.host.Visible = false end end)
     end
     function self:Hide()
@@ -2732,10 +2765,26 @@ function Browser:ConfirmButton(ignore, minimum)
     end
     return best
 end
+-- Quiet mode: a button inside the closed (disabled) Server Browser counts as usable when nothing
+-- else hides it, so it is pressed through its signals and the menu never appears on screen.
+function Browser:Usable(button, root)
+    if not (button and button.Parent and button.Active ~= false) then return false end
+    if self.deps.visible(button) then return true end
+    if self.quietFailed or not root or not button:IsDescendantOf(root) then return false end
+    local current = button
+    while current and current ~= root do
+        if current:IsA("GuiObject") and not current.Visible then return false end
+        current = current.Parent
+    end
+    return true
+end
 function Browser:EnterHub(now, root)
     local deps = self.deps
     local hub = self.hub
     if not hub then hub = { presses = 0, confirms = 0, lastPress = -math.huge } self.hub = hub end
+    local quiet = not self.quietFailed and root ~= nil and root:IsA("ScreenGui") and not root.Enabled
+    -- Hidden buttons only take signal presses (methods 1-2); a mouse click needs the menu on screen.
+    local function press(button, attempt) return deps.activate(button, quiet and (attempt - 1) % 2 + 1 or attempt) end
     local function waiting(message, stage) return { sent = false, stage = stage or "hub-entry", message = message } end
     if hub.cooldownUntil then
         if now < hub.cooldownUntil then
@@ -2748,7 +2797,7 @@ function Browser:EnterHub(now, root)
         return waiting(reason .. " Retrying in 15s.", "join-retry")
     end
     local function pressConfirm(confirm)
-        local ok, reason, attempted = deps.activate(confirm, hub.confirms + 1)
+        local ok, reason, attempted = press(confirm, hub.confirms + 1)
         if attempted ~= false then hub.confirms = hub.confirms + 1 end
         if not ok then return waiting(reason or "Waiting to press the Dungeon confirm button.") end
         hub.state, hub.confirmAt, hub.confirmButton = "confirmed", now, confirm
@@ -2757,20 +2806,24 @@ function Browser:EnterHub(now, root)
     if hub.state == "confirmed" then
         local button = hub.confirmButton
         -- The Dungeon button itself is the prompt: it stays visible, so "still open" means it still reads Confirm?.
-        local open = button and button.Parent and deps.visible(button)
-            and (button ~= hub.tab or armedText(deps, button))
+        local open = self:Usable(button, root) and (button ~= hub.tab or armedText(deps, button))
         if open then
             if now - hub.confirmAt < 2 then return waiting("Confirmed the dungeon teleport. Waiting for the game to start it.") end
             if hub.confirms >= 3 then return cooldown("The Dungeon confirm button (" .. path(button) .. ") did not respond.") end
             hub.state = "prompt" -- Still showing: press it again with the next activation method.
         else
+            -- A quiet confirm that never teleports twice in this server: open the menu next time.
+            if quiet then
+                self.quietSends = (self.quietSends or 0) + 1
+                if self.quietSends >= 2 then self.quietFailed = true end
+            end
             self.hub = nil -- Prompt closed: hand over to the runtime's teleport timeout.
             return { sent = true, method = "game-dungeon-hub" }
         end
     end
     if hub.state == "prompt" then
         local tab = hub.tab
-        if tab and tab.Parent and deps.visible(tab) and armedText(deps, tab) then return pressConfirm(tab) end
+        if self:Usable(tab, root) and armedText(deps, tab) then return pressConfirm(tab) end
         -- A separate dialog: require context (sure / dungeon / teleport) so a stray new button is never pressed.
         local confirm = self:ConfirmButton(hub.before, 2)
         if confirm then return pressConfirm(confirm) end
@@ -2778,10 +2831,12 @@ function Browser:EnterHub(now, root)
         hub.state = nil -- No prompt appeared: press Dungeon again.
     end
     if not root then return waiting("Waiting for the game's Server Browser to load.") end
-    local opened = false
-    if root:IsA("ScreenGui") and not root.Enabled then root.Enabled, opened = true, true end
-    if root:IsA("GuiObject") and not root.Visible then root.Visible, opened = true, true end
-    if opened then return waiting("Opening the game's Server Browser.") end
+    if not quiet then
+        local opened = false
+        if root:IsA("ScreenGui") and not root.Enabled then root.Enabled, opened = true, true end
+        if root:IsA("GuiObject") and not root.Visible then root.Visible, opened = true, true end
+        if opened then return waiting("Opening the game's Server Browser.") end
+    end
     local tab, armed = self:Tabs(root)
     if tab then hub.tab = tab end
     if armed then return pressConfirm(tab) end -- Already reads Confirm? (earlier press): accept it now.
@@ -2789,11 +2844,15 @@ function Browser:EnterHub(now, root)
     local pending = self:ConfirmButton(nil, 3)
     if pending then hub.state, hub.before, hub.promptAt = "prompt", {}, now return waiting("Found the open Dungeon prompt.") end
     if not tab then return waiting("Waiting for the Server Browser's Dungeon button.") end
+    if quiet and hub.presses >= 2 then
+        self.quietFailed, hub.presses, hub.state = true, 0, nil
+        return waiting("The hidden Dungeon button did not respond; opening the Server Browser instead.")
+    end
     if hub.presses >= 3 then return cooldown("The Dungeon button did not turn into Confirm?.") end
     if now - hub.lastPress < 1 then return waiting("Waiting for the Dungeon button to respond.") end
-    if not deps.visible(tab) then return waiting("Waiting for the Dungeon button to become visible.") end
+    if not self:Usable(tab, root) then return waiting("Waiting for the Dungeon button to become visible.") end
     local before = self:Buttons()
-    local ok, reason, attempted = deps.activate(tab, hub.presses + 1)
+    local ok, reason, attempted = press(tab, hub.presses + 1)
     if attempted ~= false then hub.presses, hub.lastPress = hub.presses + 1, now end
     if not ok then return waiting(reason or "Dungeon entry is waiting for a usable GUI activation method.") end
     hub.state, hub.before, hub.promptAt = "prompt", before, now
@@ -2812,7 +2871,7 @@ function Browser:Tabs(root)
                 local text = normal(label)
                 if text == "dungeon" and (not dungeon or self.deps.visible(object)) then dungeon = object end
                 -- Pressing Dungeon relabels the same button "Confirm?" for ~2 s (seen in a Volt recording).
-                if text:sub(1, 7) == "confirm" and not listRow(object) and self.deps.visible(object) then armed = object end
+                if text:sub(1, 7) == "confirm" and not listRow(object) and self:Usable(object, root) then armed = object end
                 if text == "sea1" or text == "sea2" or text == "sea3" then seas[text] = true end
             end
         end
@@ -2820,6 +2879,12 @@ function Browser:Tabs(root)
     -- Returns (button, armed): armed = the button currently reads "Confirm?".
     if dungeon then return dungeon, false end
     if armed then return armed, true end
+end
+-- Leader / solo entry from a Sea: no leader job to follow, just reach a hub server.
+function Browser:EnterDungeon(world)
+    if world.teleporting then return { sent = true, method = "game-dungeon-entry" } end
+    if self.hubJob ~= world.jobId then self.hubJob, self.hub = world.jobId, nil end
+    return self:EnterHub(self.deps.clock(), self.deps.gui:FindFirstChild("ServerBrowser"))
 end
 function Browser:JoinButton(root, jobId)
     for _, object in ipairs(root:GetDescendants()) do
@@ -4622,6 +4687,7 @@ local function initializeParty()
         end,
         ensureContinuation = ensureContinuation,
         joinLobby = function(world, leader) return serverJoin:Step(world, leader) end,
+        enterHub = function(world) return serverJoin:EnterDungeon(world) end,
         findEmptyPad = function(rejected) return lobbyAdapter:FindEmpty(rejected) end,
         readPad = function(key) return lobbyAdapter:Read(key) end,
         applyPad = function(decision, key) return lobbyAdapter:Apply(decision, key) end,
@@ -4870,7 +4936,7 @@ local function interactive(control)
     control.InputEnded:Connect(function(input)
         if skinned() then return end
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            quickTween(press, { Scale = 1 }, 0.22, Enum.EasingStyle.Back)
+            quickTween(press, { Scale = 1 }, 0.14)
             settle()
         end
     end)
@@ -4887,7 +4953,6 @@ local function button(parent, text, position, size, accent)
     }, parent), 9)
     make("UIStroke", { Color = accent and colors.accentDeep or colors.border, Thickness = 1,
         Transparency = accent and 0.35 or 0, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, result)
-    depth(result, accent and 0.86 or 0.92)
     return interactive(result)
 end
 
@@ -4900,7 +4965,6 @@ local function switch(parent, position, name)
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, track)
     local knob = rounded(make("Frame", { Name = "Knob", BackgroundColor3 = colors.muted, BorderSizePixel = 0,
         Position = UDim2.fromOffset(3, 3), Size = UDim2.fromOffset(18, 18), Active = false }, track), 9)
-    local knobScale = make("UIScale", { Scale = 1 }, knob)
     local current
     local function set(on, instant)
         on = on == true
@@ -4917,10 +4981,6 @@ local function switch(parent, position, name)
             else
                 quickTween(goal[1], goal[2], 0.2, Enum.EasingStyle.Quint)
             end
-        end
-        if not instant then
-            knobScale.Scale = 1.18
-            quickTween(knobScale, { Scale = 1 }, 0.25, Enum.EasingStyle.Back)
         end
     end
     set(false, true)
@@ -5008,16 +5068,14 @@ ui.zoom:GetPropertyChangedSignal("Scale"):Connect(function() ui.shadowZoom.Scale
 local header = capturePanelInput(make("Frame", {
     BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 76), Active = true,
 }, ui.panel))
--- App icon tile: orange gradient square with crossed swords, soft inner highlight.
+-- App icon tile: flat accent square with crossed swords.
 ui.headerBar = rounded(make("Frame", {
-    Name = "AppIcon", BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
+    Name = "AppIcon", BackgroundColor3 = colors.raised, BorderSizePixel = 0,
     Position = UDim2.fromOffset(20, 20), Size = UDim2.fromOffset(36, 36),
-}, header), 11)
-make("UIGradient", { Rotation = 135, Color = ColorSequence.new(colors.accentHi, colors.accentDeep) }, ui.headerBar)
-make("UIStroke", { Color = colors.accentHi, Thickness = 1, Transparency = 0.45 }, ui.headerBar)
-ui.appIcon = icon(ui.headerBar, "swords", 22, colors.background)
+}, header), 10)
+ui.appIcon = icon(ui.headerBar, "swords", 22, colors.accent)
 ui.title = label(header, "Kaitun Dungeon", UDim2.fromOffset(66, 17), UDim2.fromOffset(150, 24), 18)
-ui.title.Font = Enum.Font.GothamBold
+ui.title.Font = Enum.Font.GothamMedium
 ui.versionChip = rounded(make("Frame", { Name = "Version", BackgroundColor3 = colors.inset, BorderSizePixel = 0,
     Position = UDim2.fromOffset(206, 20), Size = UDim2.fromOffset(38, 18) }, header), 9)
 ui.title:GetPropertyChangedSignal("TextBounds"):Connect(function()
@@ -5027,19 +5085,16 @@ end)
 make("UIStroke", { Color = colors.border, Thickness = 1, Transparency = 0.3 }, ui.versionChip)
 ui.versionText = label(ui.versionChip, "v" .. App.Version, UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), 10, colors.muted)
 ui.versionText.Font, ui.versionText.TextXAlignment = Enum.Font.GothamMedium, Enum.TextXAlignment.Center
-ui.methodLabel = label(header, "Attack: Dragonstorm", UDim2.fromOffset(67, 41), UDim2.fromOffset(176, 18), 11, colors.accent)
+ui.methodLabel = label(header, "Attack: Dragonstorm", UDim2.fromOffset(67, 41), UDim2.fromOffset(176, 18), 11, colors.muted)
 ui.methodLabel.Font = Enum.Font.GothamMedium
 ui.methodLabel.TextTruncate = Enum.TextTruncate.AtEnd
-ui.headerLine = make("Frame", { Name = "HeaderDivider", BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
-    Position = UDim2.new(0, 20, 0, 74), Size = UDim2.new(1, -40, 0, 1), BackgroundTransparency = 0.2 }, header)
-make("UIGradient", { Color = ColorSequence.new({
-    ColorSequenceKeypoint.new(0, colors.accent), ColorSequenceKeypoint.new(0.35, colors.border),
-    ColorSequenceKeypoint.new(1, colors.background) }) }, ui.headerLine)
+ui.headerLine = make("Frame", { Name = "HeaderDivider", BackgroundColor3 = colors.border, BorderSizePixel = 0,
+    Position = UDim2.new(0, 20, 0, 74), Size = UDim2.new(1, -40, 0, 1), BackgroundTransparency = 0.3 }, header)
 -- Dungeon-only: slide over to the lobby GUI to change Attack / Boss Void mid-run.
 ui.settingsButton = button(header, "", UDim2.fromOffset(246, 23), UDim2.fromOffset(78, 29))
 ui.settingsButton.Name, ui.settingsButton.Visible = "Settings", false
-ui.settingsLabel = label(ui.settingsButton, "SETTINGS", UDim2.fromOffset(25, 0), UDim2.new(1, -29, 1, 0), 10, colors.text)
-ui.settingsLabel.Font = Enum.Font.GothamBold
+ui.settingsLabel = label(ui.settingsButton, "Settings", UDim2.fromOffset(25, 0), UDim2.new(1, -29, 1, 0), 10, colors.text)
+ui.settingsLabel.Font = Enum.Font.GothamMedium
 ui.gearIcon = icon(ui.settingsButton, "gear", 13, colors.muted, UDim2.new(0, 14, 0.5, 0))
 ui.backIcon = icon(ui.settingsButton, "back", 13, colors.accent, UDim2.new(0, 14, 0.5, 0))
 ui.backIcon.frame.Visible = false
@@ -5075,31 +5130,31 @@ ui.statusDot = rounded(make("Frame", {
     BackgroundColor3 = colors.green, BorderSizePixel = 0,
 }, card), 4)
 ui.status = label(card, state.status, UDim2.fromOffset(30, 8), UDim2.fromOffset(222, 24), 14)
-ui.status.Font = Enum.Font.GothamBold
+ui.status.Font = Enum.Font.GothamMedium
 ui.status.TextTruncate = Enum.TextTruncate.AtEnd
 ui.stageBadge = rounded(make("Frame", {
     Name = "StageBadge", BackgroundColor3 = colors.inset, BorderSizePixel = 0,
     Position = UDim2.new(1, -118, 0, 9), Size = UDim2.fromOffset(106, 22),
 }, card), 11)
 ui.stageStroke = make("UIStroke", { Color = colors.border, Thickness = 1, Transparency = 0.35 }, ui.stageBadge)
-ui.stage = label(ui.stageBadge, "STAGE --", UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1), 10, colors.accent)
+ui.stage = label(ui.stageBadge, "Stage --", UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1), 10, colors.text)
 ui.stage.Name = "StageText"
-ui.stage.Font = Enum.Font.GothamBold
+ui.stage.Font = Enum.Font.GothamMedium
 ui.stage.TextXAlignment = Enum.TextXAlignment.Center
 make("Frame", {
     BackgroundColor3 = colors.border, BackgroundTransparency = 0.45, BorderSizePixel = 0,
     Position = UDim2.fromOffset(14, 38), Size = UDim2.new(1, -28, 0, 1),
 }, card)
-ui.target = label(card, "TARGET  --", UDim2.fromOffset(14, 44), UDim2.fromOffset(236, 16), 11, colors.text)
+ui.target = label(card, "Target  --", UDim2.fromOffset(14, 44), UDim2.fromOffset(236, 16), 11, colors.text)
 ui.target.TextTruncate = Enum.TextTruncate.AtEnd
-ui.auraLabel = label(card, "AURA: READY", UDim2.new(1, -118, 0, 44), UDim2.fromOffset(106, 16), 10, colors.muted)
+ui.auraLabel = label(card, "Aura ready", UDim2.new(1, -118, 0, 44), UDim2.fromOffset(106, 16), 10, colors.muted)
 ui.auraLabel.Name = "AuraStatus"
 ui.auraLabel.TextXAlignment = Enum.TextXAlignment.Right
 ui.subInfo = label(card, "Solo mode", UDim2.fromOffset(14, 63), UDim2.fromOffset(352, 15), 10, colors.muted)
 ui.subInfo.Name = "RunSummary"
 ui.subInfo.TextTruncate = Enum.TextTruncate.AtEnd
 -- Farm button: label centered, play / pause icon riding just left of the text.
-ui.farm = button(ui.body, "START DUNGEON FARM", UDim2.fromOffset(0, 94), UDim2.fromOffset(268, 44), true)
+ui.farm = button(ui.body, "Start dungeon farm", UDim2.fromOffset(0, 94), UDim2.fromOffset(268, 44), true)
 ui.farm.TextSize = 13
 ui.farmStroke = ui.farm:FindFirstChildOfClass("UIStroke")
 ui.playIcon = icon(ui.farm, "play", 13, colors.background)
@@ -5119,10 +5174,10 @@ local function toggleTile(name, caption, x, iconKind)
         AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 9, 0.5, 0), Size = UDim2.fromOffset(28, 28) }, tile), 8)
     local glyph = icon(badge, iconKind, 15, colors.muted)
     local title = label(tile, caption, UDim2.fromOffset(45, 7), UDim2.fromOffset(50, 13), 9, colors.muted)
-    title.Font = Enum.Font.GothamBold
+    title.Font = Enum.Font.GothamMedium
     title.TextTruncate = Enum.TextTruncate.AtEnd
-    local value = label(tile, "OFF", UDim2.fromOffset(45, 21), UDim2.fromOffset(50, 16), 13, colors.text)
-    value.Font = Enum.Font.GothamBold
+    local value = label(tile, "Off", UDim2.fromOffset(45, 21), UDim2.fromOffset(50, 16), 13, colors.text)
+    value.Font = Enum.Font.GothamMedium
     local dot = rounded(make("Frame", { Name = "State", AnchorPoint = Vector2.new(1, 0), BorderSizePixel = 0,
         Position = UDim2.new(1, -9, 0, 9), Size = UDim2.fromOffset(6, 6), BackgroundColor3 = colors.border }, tile), 3)
     return { button = tile, value = value, dot = dot, badge = badge, glyph = glyph, stroke = tile:FindFirstChildOfClass("UIStroke") }
@@ -5149,7 +5204,6 @@ local launcher = button(ui.gui, "", UDim2.new(1, -70, 1, -105), UDim2.fromOffset
 launcher.Name = "ShowHide"
 launcher:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
 launcher:FindFirstChild("Sheen"):FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
-launcher:FindFirstChildOfClass("UIGradient").Rotation = 135
 ui.launcherStroke = launcher:FindFirstChildOfClass("UIStroke")
 ui.launcherStroke.Thickness, ui.launcherStroke.Transparency = 2, 0
 ui.launcherIcon = icon(launcher, "swords", 26, colors.background)
@@ -5169,9 +5223,6 @@ launcher.ZIndex = 1
 launcher:GetPropertyChangedSignal("Position"):Connect(function()
     ui.launcherShadow.Position = launcher.Position + UDim2.fromOffset(-12, -9)
 end)
--- Hover on desktop: a small lift.
-launcher.MouseEnter:Connect(function() quickTween(ui.launcherIcon.frame, { Rotation = -12 }, 0.2, Enum.EasingStyle.Back) end)
-launcher.MouseLeave:Connect(function() quickTween(ui.launcherIcon.frame, { Rotation = 0 }, 0.2) end)
 
 connect(ui.farm.Activated, function()
     App:SetFarming(not state.farming)
@@ -5231,7 +5282,7 @@ showPanel = function()
     if not ui.host.Visible then ui.zoom.Scale = 0.86 end
     ui.host.Visible = true
     ui.showTween = TweenService:Create(ui.zoom,
-        TweenInfo.new(Config.ShowDuration, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+        TweenInfo.new(Config.ShowDuration, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
         { Scale = 1 })
     ui.showTween:Play()
 end
@@ -5471,9 +5522,8 @@ function fastMode.Apply()
         local map = workspace:WaitForChild("Map", 20)
         if map and state.running then
             connect(map.DescendantAdded, function(object) pcall(fastMode.paint, object) end)
-            connect(map.DescendantRemoving, function(object)
-                if fastMode.cache[object] ~= nil then fastMode.cache[object] = nil end
-            end)
+            -- No DescendantRemoving cleanup: the cache is weak-keyed, and that callback fired once per
+            -- map instance while a teleport tore the old server down (suspected teleport crash).
             fastMode.sweep(map:GetDescendants())
         end
         local unloaded = ReplicatedStorage:FindFirstChild("Unloaded")
@@ -5712,6 +5762,35 @@ local partyChecks = {
     ["pad-reentry"] = "Pad entry check", ["hub-entry"] = "Dungeon hub",
     ["pad-ownership"] = "Leader check",
 }
+-- Status island: top-center pill saying what the farm is doing now and what to do next.
+ui.island = rounded(make("Frame", { Name = "StatusIsland", AnchorPoint = Vector2.new(0.5, 0),
+    Position = UDim2.new(0.5, 0, 0, 12), Size = UDim2.new(1, -32, 0, 52), ZIndex = 5,
+    BackgroundColor3 = colors.background, BackgroundTransparency = 0.06, BorderSizePixel = 0 }, ui.gui), 16)
+make("UISizeConstraint", { MaxSize = Vector2.new(460, 52) }, ui.island)
+make("UIStroke", { Color = colors.border, Thickness = 1, Transparency = 0.2 }, ui.island)
+ui.islandDot = rounded(make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(22, 26),
+    Size = UDim2.fromOffset(10, 10), BackgroundColor3 = colors.muted, BorderSizePixel = 0 }, ui.island), 5)
+ui.islandTitle = label(ui.island, "", UDim2.fromOffset(40, 8), UDim2.new(1, -136, 0, 18), 14, colors.text)
+ui.islandTitle.Font, ui.islandTitle.TextTruncate = Enum.Font.GothamMedium, Enum.TextTruncate.AtEnd
+ui.islandNext = label(ui.island, "", UDim2.fromOffset(40, 27), UDim2.new(1, -136, 0, 16), 12, colors.muted)
+ui.islandNext.TextTruncate = Enum.TextTruncate.AtEnd
+ui.islandStage = label(ui.island, "", UDim2.new(1, -92, 0, 0), UDim2.new(0, 76, 1, 0), 12, colors.muted)
+ui.islandStage.TextXAlignment = Enum.TextXAlignment.Right
+
+local function renderIsland(phase)
+    local paused = not state.farming and not state.challengeHolding
+    local status = tostring(state.status or "")
+    local lower = status:lower()
+    local failed = state.auraBlocked or lower:find("error", 1, true) or lower:find("fail", 1, true)
+    ui.islandTitle.Text = status
+    local touch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+    ui.islandNext.Text = paused and (touch and "Next: tap the swords button, then Start dungeon farm"
+        or "Next: press G, then Start dungeon farm") or tostring(state.detail or "")
+    ui.islandDot.BackgroundColor3 = failed and colors.red or paused and colors.muted
+        or state.challengeHolding and colors.accent or colors.green
+    ui.islandStage.Text = phase == "dungeon" and ui.stage.Text or phase == "lobby" and "Lobby" or ""
+end
+
 local function renderChecks(phase)
     local character = characterParts()
     local runtime = partyRuntime and partyRuntime.enabled and partyRuntime or nil
@@ -5788,7 +5867,7 @@ render = function()
     ui.settingsAnimate = false
     partyForm:SetLocked(phase == "dungeon")
     ui.settingsButton.Visible = phase == "dungeon"
-    ui.settingsLabel.Text = ui.settingsOpen and "BACK" or "SETTINGS"
+    ui.settingsLabel.Text = ui.settingsOpen and "Back" or "Settings"
     ui.settingsLabel.TextColor3 = ui.settingsOpen and colors.accent or colors.text
     ui.gearIcon.frame.Visible, ui.backIcon.frame.Visible = not ui.settingsOpen, ui.settingsOpen == true
     if partyRuntime and partyRuntime.enabled then
@@ -5796,7 +5875,7 @@ render = function()
             and "Automatic entry is waiting: " .. continuationError or partyRuntime.status)
     elseif syncError and lobby then partyForm:SetRuntimeStatus(syncError) end
 
-    ui.farm.Text = state.challengeHolding and "WAITING FOR TIMER" or state.farming and "PAUSE DUNGEON FARM" or "START DUNGEON FARM"
+    ui.farm.Text = state.challengeHolding and "Waiting for timer" or state.farming and "Pause dungeon farm" or "Start dungeon farm"
     ui.farm.Active = not state.challengeHolding
     local farmLook = state.challengeHolding and "hold" or state.farming and "on" or "off"
     if ui.farmLook ~= farmLook then
@@ -5807,12 +5886,12 @@ render = function()
         local tone = state.farming and colors.green or colors.accent
         if first then
             ui.farm.BackgroundColor3, ui.farmStroke.Color = fill, edge
-            ui.statusDot.BackgroundColor3, ui.status.TextColor3 = tone, state.farming and colors.green or colors.text
+            ui.statusDot.BackgroundColor3, ui.status.TextColor3 = tone, colors.text
         else
             quickTween(ui.farm, { BackgroundColor3 = fill }, 0.25)
             quickTween(ui.farmStroke, { Color = edge }, 0.25)
             quickTween(ui.statusDot, { BackgroundColor3 = tone }, 0.25)
-            quickTween(ui.status, { TextColor3 = state.farming and colors.green or colors.text }, 0.25)
+            quickTween(ui.status, { TextColor3 = colors.text }, 0.25)
         end
         ui.farm.TextColor3 = farmLook == "hold" and colors.muted or colors.background
         ui.playIcon.frame.Visible, ui.pauseIcon.frame.Visible = farmLook == "off", farmLook == "on"
@@ -5836,23 +5915,24 @@ render = function()
     local currentRoom = phase == "dungeon" and root and roomAt(root) or nil
     local pConfig = partyRuntime and partyRuntime.enabled and partyRuntime.config or nil
     local stopLimit = pConfig and PartyCore.ChallengeLimit(pConfig) or nil
-    ui.stage.Text = currentRoom and ("STAGE " .. tostring(currentRoom.key) .. (stopLimit and (" / " .. tostring(stopLimit)) or ""))
-        or (stopLimit and ("STAGE -- / " .. tostring(stopLimit)) or "STAGE --")
-    ui.stage.TextColor3 = state.challengeHolding and colors.green or currentRoom and colors.accent or colors.muted
-    ui.target.Text = "TARGET  " .. (state.target and state.target.Name or "--")
+    ui.stage.Text = currentRoom and ("Stage " .. tostring(currentRoom.key) .. (stopLimit and (" / " .. tostring(stopLimit)) or ""))
+        or (stopLimit and ("Stage -- / " .. tostring(stopLimit)) or "Stage --")
+    ui.stage.TextColor3 = state.challengeHolding and colors.green or currentRoom and colors.text or colors.muted
+    renderIsland(phase)
+    ui.target.Text = "Target  " .. (state.target and state.target.Name or "--")
     ui.target.TextTruncate = Enum.TextTruncate.AtEnd
-    ui.auraLabel.Text = state.aura == "Active" and "AURA: ACTIVE" or state.aura == "Unequipped" and "AURA: UNEQUIPPED" or "AURA: READY"
-    ui.auraLabel.TextColor3 = state.aura == "Active" and colors.green or colors.muted
+    ui.auraLabel.Text = state.aura == "Active" and "Aura active" or state.aura == "Unequipped" and "Aura unequipped" or "Aura ready"
+    ui.auraLabel.TextColor3 = state.aura == "Active" and colors.text or colors.muted
     ui.subInfo.Text = (pConfig and string.format("%s (%dP)", pConfig.mode, pConfig.count) or "Solo mode")
         .. "  •  Cards: " .. CardPriority.Describe(attackMethod())
     do
         local view, on = ui.fpsTile, state.fpsSaver == true
-        local text = on and "ON" or "OFF"
+        local text = on and "On" or "Off"
         if view.value.Text ~= text then view.value.Text = text end
         if view.on ~= on then
             local animated = view.on ~= nil
             view.on = on
-            quickTween(view.value, { TextColor3 = on and colors.green or colors.text }, 0.2)
+            quickTween(view.value, { TextColor3 = colors.text }, 0.2)
             quickTween(view.dot, { BackgroundColor3 = on and colors.green or colors.border }, 0.2)
             quickTween(view.stroke, { Color = on and colors.greenDeep or colors.border }, 0.2)
             quickTween(view.badge, { BackgroundColor3 = on and colors.greenDeep or colors.inset }, 0.2)
@@ -5860,7 +5940,7 @@ render = function()
         end
     end
     ui.methodLabel.Text = "Attack: " .. METHOD_LABELS[attackMethod()]
-        .. (Config.VoidBossEnabled and "  •  Boss Void ON" or "")
+        .. (Config.VoidBossEnabled and "  •  Boss void on" or "")
     ui.detail.Text = state.detail
     local abilityMessage
     for _, name in ipairs({ "Haki", "Ken", "V3", "V4" }) do
