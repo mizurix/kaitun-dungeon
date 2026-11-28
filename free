@@ -4833,6 +4833,8 @@ end
 
 -- UI: charcoal surfaces, warm orange accent, compact layout, mouse/touch support.
 -- Every button gets a hover sheen + press bounce; panels get a soft drop shadow and depth gradient.
+-- The UI half runs in its own function: unoptimized compilers (Potassium) cap a function at 200 locals.
+return (function(...)
 local colors = {
     background = Color3.fromRGB(14, 18, 25),
     surface = Color3.fromRGB(24, 30, 40),
@@ -6042,6 +6044,7 @@ hideFx.Apply()
 render()
 if lobbyAdapter:Phase() == "dungeon" then hidePanel() else showPanel() end
 return App
+end)(...)
 
 ]====]
 local env = (type(getgenv) == "function" and getgenv()) or _G
